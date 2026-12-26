@@ -4,8 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PL-G Primary &amp; Secondary Dashboard</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 :root{--blue:#0b3c7d;--red:#d7263d;--bg:#f3f6fb;--muted:#6b7788;--green:#16834b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#1d2733;font:14px "Segoe UI",Roboto,Arial,sans-serif}
@@ -29,8 +27,10 @@ select{min-width:130px;padding:7px 8px;border:1px solid #cfd8e6;border-radius:8p
 .kpi-card span{font-size:10px;color:var(--muted);text-transform:uppercase;font-weight:700;letter-spacing:.3px}
 .kpi-card b{display:block;font-size:20px;margin-top:5px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.panel{padding:13px;min-width:0;margin-bottom:12px}
-.panel h2{font-size:14px;color:var(--blue);margin:0 0 10px}.chartbox{height:310px;position:relative}
+.panel h2{font-size:14px;color:var(--blue);margin:0 0 10px}.chartbox{height:310px;position:relative}.chartbox canvas{display:block;width:100%;height:100%}
 .trend-panel{grid-column:1/-1}.trend-chartbox{height:500px}
+.chart-text{border-top:1px solid #e8edf4;margin-top:12px;padding-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:7px 16px}
+.chart-text div{font-size:12px;line-height:1.55;color:#425166}.chart-text b{color:var(--blue)}
 .scroll{max-height:360px;overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}
 th{position:sticky;top:0;background:#e8eef8;color:var(--blue);text-align:right;padding:8px}
 td{padding:7px 8px;text-align:right;border-bottom:1px solid #eef1f6}th:first-child,td:first-child{text-align:left}
@@ -43,7 +43,7 @@ td{padding:7px 8px;text-align:right;border-bottom:1px solid #eef1f6}th:first-chi
 <body>
 <header>
   <div class="logo">M</div><div><h1>PL-G Sales Dashboard</h1><small>Meghna Group of Industries</small></div>
-  <nav class="nav"><button class="tab on" data-sheet="primary">Primary</button><button class="tab" data-sheet="secondary">Secondary</button><button class="tab primary" id="uploadBtn">Upload Excel</button></nav>
+  <nav class="nav"><button class="tab on" data-channel="primary">Primary</button><button class="tab" data-channel="secondary">Secondary</button><button class="tab primary" id="uploadBtn">Upload Excel</button></nav>
 </header>
 <main id="app"><div class="empty">Upload an Excel workbook to begin.</div></main>
 <footer>Primary &amp; Secondary &middot; data stays in your browser</footer>
@@ -112,7 +112,8 @@ function parseSheet(matrix,kind){
     if(!wing||!region||/total/i.test(wing))continue;
     const moInput=c.year>=0&&r[c.year]!=""?(String(r[c.month]).trim()+"-"+String(r[c.year]).trim()).replace(/\s+/g,""):r[c.month];
     const mo=monthLabel(moInput);if(!mo.label)continue;
-    const row={wing:id("wing",wing),region:id("region",region),territory:id("territory",r[c.territory]),category:id("category",r[c.category]),month:id("month",mo.label),monthKey:mo.key};
+    const yearValue=c.year>=0&&String(r[c.year]).trim()?String(r[c.year]).trim():(mo.key===Number.MAX_SAFE_INTEGER?"Unknown":String(Math.floor(mo.key/12)));
+    const row={wing:id("wing",wing),region:id("region",region),territory:id("territory",r[c.territory]),category:id("category",r[c.category]),month:id("month",mo.label),monthKey:mo.key,year:yearValue};
     row.targetctn=Number(r[c.targetctn])||0;
     row.dptargetvalue=Number(r[c.dptargetvalue])||0;
     row.tptargetvalue=c.tptargetvalue>=0?(Number(r[c.tptargetvalue])||0):0;
@@ -127,31 +128,72 @@ function parseSheet(matrix,kind){
   const regionWing={},territoryRegion={};rows.forEach(r=>{regionWing[r.region]=r.wing;territoryRegion[r.territory]=r.region});
   return {dims,rows,regionWing,territoryRegion};
 }
-function readWorkbook(buffer){
-  if(typeof XLSX==="undefined")throw Error("Excel reader did not load. Check your internet connection.");
-  const wb=XLSX.read(buffer,{type:"array",cellDates:true}),data={};
-  for(const kind of ["primary","secondary"]){
-    const name=wb.SheetNames.find(n=>sheetAliases[kind].includes(n.trim().toLowerCase()));
-    if(name)data[kind]=parseSheet(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:"",raw:true}),kind);
+async function readWorkbook(buffer){
+  const files=await readZip(buffer),text=async name=>{
+    const bytes=files.get(name);if(!bytes)return null;return new TextDecoder().decode(bytes);
+  };
+  const xml=(value,label)=>{if(!value)throw Error("Excel workbook is missing "+label+".");const doc=new DOMParser().parseFromString(value,"application/xml");if(doc.getElementsByTagName("parsererror").length)throw Error("Could not read Excel "+label+".");return doc};
+  const workbook=xml(await text("xl/workbook.xml"),"workbook metadata");
+  const rels=xml(await text("xl/_rels/workbook.xml.rels"),"sheet references");
+  const relMap={};Array.from(rels.getElementsByTagNameNS("*","Relationship")).forEach(r=>relMap[r.getAttribute("Id")]=r.getAttribute("Target"));
+  const sharedXml=await text("xl/sharedStrings.xml"),shared=sharedXml?Array.from(xml(sharedXml,"shared strings").getElementsByTagNameNS("*","si")).map(si=>Array.from(si.getElementsByTagNameNS("*","t")).map(t=>t.textContent).join("")):[];
+  const colIndex=ref=>{const letters=String(ref).match(/^[A-Z]+/i)?.[0]||"A";let n=0;for(const c of letters.toUpperCase())n=n*26+c.charCodeAt(0)-64;return n-1};
+  const sheetMatrix=async target=>{
+    const path=(target.startsWith("/")?target.slice(1):"xl/"+target).replace(/\/\.\//g,"/");
+    const doc=xml(await text(path),"worksheet");
+    return Array.from(doc.getElementsByTagNameNS("*","row")).map(row=>{
+      const cells=[];Array.from(row.getElementsByTagNameNS("*","c")).forEach(cell=>{
+        const type=cell.getAttribute("t"),v=cell.getElementsByTagNameNS("*","v")[0],inline=cell.getElementsByTagNameNS("*","is")[0];
+        let value=v?v.textContent:"";
+        if(type==="s")value=shared[Number(value)]??"";
+        else if(type==="inlineStr")value=inline?Array.from(inline.getElementsByTagNameNS("*","t")).map(t=>t.textContent).join(""):"";
+        else if(type==="b")value=value==="1";
+        else if(type!=="str"&&type!=="d"&&value!==""){const num=Number(value);if(Number.isFinite(num))value=num}
+        const index=colIndex(cell.getAttribute("r"));cells[index]=value;
+      });return cells;
+    });
+  };
+  const sheets=Array.from(workbook.getElementsByTagNameNS("*","sheet")),data={},matrices=[];
+  for(const sheet of sheets){
+    const name=sheet.getAttribute("name"),rid=sheet.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships","id");
+    const target=relMap[rid];if(!target)continue;
+    const matrix=await sheetMatrix(target);matrices.push({name,matrix});
+    const kind=["primary","secondary"].find(k=>sheetAliases[k].includes(name.trim().toLowerCase()));
+    if(kind)data[kind]=parseSheet(matrix,kind);
   }
   if(!data.primary&&!data.secondary){
-    const rawName=wb.SheetNames.find(n=>{
-      const matrix=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,defval:"",raw:true});
-      return matrix.some(row=>{
-        const h=(row||[]).map(norm);
-        return h.includes("wing")&&h.includes("region")&&h.includes("territory")&&h.some(x=>x.includes("target")||x.includes("ach"));
-      });
-    });
-    if(rawName)data.primary=parseSheet(XLSX.utils.sheet_to_json(wb.Sheets[rawName],{header:1,defval:"",raw:true}),"primary");
+    const raw=matrices.find(({matrix})=>matrix.some(row=>{
+      const h=(row||[]).map(norm);
+      return h.includes("wing")&&h.includes("region")&&h.includes("territory")&&h.some(x=>x.includes("target")||x.includes("ach"));
+    }));
+    if(raw)data.primary=parseSheet(raw.matrix,"primary");
   }
-  if(!data.primary&&!data.secondary)throw Error("Primary/Secondary sheets not found. Found: "+wb.SheetNames.join(", "));
+  if(!data.primary&&!data.secondary)throw Error("Primary/Secondary sheet or supported RAW Data headers were not found.");
   return data;
+}
+async function readZip(buffer){
+  const bytes=new Uint8Array(buffer),view=new DataView(buffer),decode=new TextDecoder();
+  let eocd=-1;
+  for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65558);i--)if(view.getUint32(i,true)===0x06054b50){eocd=i;break}
+  if(eocd<0)throw Error("This file is not a valid .xlsx workbook.");
+  const count=view.getUint16(eocd+10,true),dir=view.getUint32(eocd+16,true),files=new Map();let p=dir;
+  for(let i=0;i<count;i++){
+    if(view.getUint32(p,true)!==0x02014b50)throw Error("Could not read the Excel workbook directory.");
+    const method=view.getUint16(p+10,true),size=view.getUint32(p+20,true),nameLen=view.getUint16(p+28,true),extraLen=view.getUint16(p+30,true),commentLen=view.getUint16(p+32,true),offset=view.getUint32(p+42,true);
+    const name=decode.decode(bytes.subarray(p+46,p+46+nameLen)),localNameLen=view.getUint16(offset+26,true),localExtraLen=view.getUint16(offset+28,true),start=offset+30+localNameLen+localExtraLen,compressed=bytes.slice(start,start+size);
+    let content;
+    if(method===0)content=compressed;
+    else if(method===8){const stream=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));content=new Uint8Array(await new Response(stream).arrayBuffer())}
+    else throw Error("Unsupported Excel compression method: "+method);
+    files.set(name,content);p+=46+nameLen+extraLen+commentLen;
+  }
+  return files;
 }
 function upload(){
   const f=fileInput.files[0];if(!f)return;
   app.innerHTML='<div class="empty">Reading '+escapeHtml(f.name)+' ...</div>';
   const reader=new FileReader();
-  reader.onload=()=>{try{state.data=readWorkbook(reader.result);state.sheet=state.data.primary?"primary":"secondary";state.filters={};render()}catch(e){showUpload(e.message)}};
+  reader.onload=async()=>{try{state.data=await readWorkbook(reader.result);state.sheet=state.data.primary?"primary":"secondary";state.filters={};render()}catch(e){showUpload(e.message)}};
   reader.onerror=()=>showUpload("Could not read the selected file.");reader.readAsArrayBuffer(f);
 }
 function escapeHtml(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
@@ -163,7 +205,7 @@ function showUpload(message=""){
 }
 function getFiltered(){
   const D=state.data[state.sheet],f=state.filters[state.sheet]||{},d=D.dims;
-  return D.rows.filter(r=>(f.w==null||r.wing===f.w)&&(f.r==null||r.region===f.r)&&(f.t==null||r.territory===f.t)&&(f.c==null||r.category===f.c)&&r.month>= (f.a??0)&&r.month<= (f.b??d.month.length-1));
+  return D.rows.filter(r=>(f.y==null||r.year===f.y)&&(f.w==null||r.wing===f.w)&&(f.r==null||r.region===f.r)&&(f.t==null||r.territory===f.t)&&(f.c==null||r.category===f.c)&&r.month>= (f.a??0)&&r.month<= (f.b??d.month.length-1));
 }
 function selectHtml(id,label,items,current,allLabel){
   return '<label>'+label+'<select id="'+id+'">'+(allLabel?'<option value="">'+allLabel+'</option>':'')+items.map(x=>'<option value="'+x.id+'" '+(x.id===current?"selected":"")+'>'+escapeHtml(x.name)+'</option>').join("")+'</select></label>';
@@ -171,30 +213,31 @@ function selectHtml(id,label,items,current,allLabel){
 function render(){
   const D=state.data[state.sheet],d=D.dims;
   if(!D){showUpload("That sheet is unavailable.");return}
-  const f=state.filters[state.sheet]||(state.filters[state.sheet]={w:null,r:null,t:null,c:null,a:0,b:d.month.length-1});
+  const f=state.filters[state.sheet]||(state.filters[state.sheet]={y:null,w:null,r:null,t:null,c:null,a:0,b:d.month.length-1});
   const wings=d.wing.map((name,id)=>({id,name:clean(name)}));
-  const regionIds=new Set(D.rows.filter(r=>f.w==null||r.wing===f.w).map(r=>r.region));
+  const years=[...new Set(D.rows.map(r=>r.year))].sort((a,b)=>a==="Unknown"?1:b==="Unknown"?-1:Number(a)-Number(b)).map(year=>({id:year,name:year}));
+  const regionIds=new Set(D.rows.filter(r=>(f.y==null||r.year===f.y)&&(f.w==null||r.wing===f.w)).map(r=>r.region));
   const regions=d.region.map((name,id)=>({id,name:clean(name)})).filter(x=>regionIds.has(x.id));
-  const territoryIds=new Set(D.rows.filter(r=>(f.w==null||r.wing===f.w)&&(f.r==null||r.region===f.r)).map(r=>r.territory));
+  const territoryIds=new Set(D.rows.filter(r=>(f.y==null||r.year===f.y)&&(f.w==null||r.wing===f.w)&&(f.r==null||r.region===f.r)).map(r=>r.territory));
   const territories=d.territory.map((name,id)=>({id,name:clean(name)})).filter(x=>territoryIds.has(x.id));
-  const cats=d.category.map((name,id)=>({id,name:clean(name)})).filter(x=>D.rows.some(r=>r.category===x.id&&(f.w==null||r.wing===f.w)&&(f.r==null||r.region===f.r)&&(f.t==null||r.territory===f.t)));
+  const cats=d.category.map((name,id)=>({id,name:clean(name)})).filter(x=>D.rows.some(r=>r.category===x.id&&(f.y==null||r.year===f.y)&&(f.w==null||r.wing===f.w)&&(f.r==null||r.region===f.r)&&(f.t==null||r.territory===f.t)));
   if(f.r!=null&&!regions.some(x=>x.id===f.r))f.r=null;if(f.t!=null&&!territories.some(x=>x.id===f.t))f.t=null;if(f.c!=null&&!cats.some(x=>x.id===f.c))f.c=null;
   const months=d.month.map((name,id)=>({id,name}));
   const sheets=["primary","secondary"].filter(k=>state.data[k]);
   app.innerHTML=
-    '<div class="filters"><div class="seg">Business<select id="channel"><option value="primary" '+(state.channel==="primary"?"selected":"")+'>Primary</option><option value="secondary" '+(state.channel==="secondary"?"selected":"")+'>Secondary</option></select></div><div class="seg">Measure<div class="seg-buttons"><button id="unitCtn" class="'+(state.unit==="ctn"?"on":"")+'">CTN</button><button id="unitValue" class="'+(state.unit==="value"?"on":"")+'">Value</button></div></div>'+selectHtml("wing","Wing",wings,f.w,"All Wings")+selectHtml("region","Region",regions,f.r,"All Regions")+selectHtml("territory","Territory",territories,f.t,"All Territories")+selectHtml("category","Category",cats,f.c,"All Categories")+selectHtml("from","From month",months,f.a,null)+selectHtml("to","To month",months,f.b,null)+'<button class="btn" id="reset">Reset</button></div>'+
+    '<div class="filters"><div class="seg">Measure<div class="seg-buttons"><button id="unitCtn" class="'+(state.unit==="ctn"?"on":"")+'">CTN</button><button id="unitValue" class="'+(state.unit==="value"?"on":"")+'">Value</button></div></div>'+selectHtml("year","Year",years,f.y,"All Years")+selectHtml("wing","Wing",wings,f.w,"All Wings")+selectHtml("region","Region",regions,f.r,"All Regions")+selectHtml("territory","Territory",territories,f.t,"All Territories")+selectHtml("category","Category",cats,f.c,"All Categories")+selectHtml("from","From month",months,f.a,null)+selectHtml("to","To month",months,f.b,null)+'<button class="btn" id="reset">Reset</button></div>'+
     '<div class="note" id="note"></div><section class="kpis" id="kpis"></section>'+
-    '<section class="panel trend-panel"><h2 id="trendTitle">Month-wise trend by category</h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div></section>'+
+    '<section class="panel trend-panel"><h2 id="trendTitle">Month-wise trend by category</h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div><div class="chart-text" id="trendText"></div></section>'+
     '<section class="panel"><h2 id="shareTitle">Category share</h2><div class="chartbox"><canvas id="shareChart"></canvas></div></section>'+
     '<div class="grid"><section class="panel"><h2 id="drillTitle">Top 6 wings (click a bar to drill down)</h2><div class="chartbox"><canvas id="wingsChart"></canvas></div></section><section class="panel"><h2>Breakdown by wing</h2><div class="scroll" id="breakdown"></div></section></div>';
-  document.querySelectorAll(".tab[data-sheet]").forEach(b=>{b.classList.toggle("on",b.dataset.sheet===state.sheet);b.onclick=()=>{if(state.data[b.dataset.sheet]){state.sheet=b.dataset.sheet;render()}}});
-  document.getElementById("channel").onchange=e=>{state.channel=e.target.value;render()};
+  document.querySelectorAll(".tab[data-channel]").forEach(b=>{b.classList.toggle("on",b.dataset.channel===state.channel);b.onclick=()=>{state.channel=b.dataset.channel;if(state.data[b.dataset.channel])state.sheet=b.dataset.channel;render()}});
   document.getElementById("unitCtn").onclick=()=>{state.unit="ctn";render()};
   document.getElementById("unitValue").onclick=()=>{state.unit="value";render()};
   const change=(id,fn)=>document.getElementById(id).onchange=e=>{fn(e.target.value===""?null:Number(e.target.value));if(f.a>f.b)[f.a,f.b]=[f.b,f.a];render()};
+  document.getElementById("year").onchange=e=>{f.y=e.target.value||null;f.r=null;f.t=null;f.c=null;f.a=0;f.b=d.month.length-1;render()};
   change("wing",v=>{f.w=v;f.r=null;f.t=null});change("region",v=>{f.r=v;f.t=null});change("territory",v=>f.t=v);change("category",v=>f.c=v);
   change("from",v=>f.a=v??0);change("to",v=>f.b=v??d.month.length-1);
-  document.getElementById("reset").onclick=()=>{state.filters[state.sheet]={w:null,r:null,t:null,c:null,a:0,b:d.month.length-1};render()};
+  document.getElementById("reset").onclick=()=>{state.filters[state.sheet]={y:null,w:null,r:null,t:null,c:null,a:0,b:d.month.length-1};render()};
   drawDashboard(D,getFiltered());
 }
 function totals(rows){
@@ -237,6 +280,86 @@ function drawDashboard(D,rows){
   drawTrendChart(D,rows,months);drawShareChart(D,rows);drawDrillChart(D,rows);drawBreakdown(D,rows);
 }
 const chartColors=["#0b3c7d","#d7263d","#f4a261","#2a9d8f","#8e6bbf","#3d8bd9","#6c757d","#e9c46a","#16834b","#c05687"];
+class CanvasChart{
+  constructor(canvas,config){
+    this.canvas=canvas;this.config=config;this.hitboxes=[];
+    this.handleResize=()=>this.draw();this.handleClick=e=>{
+      if(!this.config.options.onClick)return;
+      const rect=this.canvas.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
+      const hit=this.hitboxes.find(b=>x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h);
+      if(hit)this.config.options.onClick(e,[{index:hit.index}]);
+    };
+    canvas.addEventListener("click",this.handleClick);window.addEventListener("resize",this.handleResize);this.draw();
+  }
+  destroy(){this.canvas.removeEventListener("click",this.handleClick);window.removeEventListener("resize",this.handleResize)}
+  draw(){
+    const canvas=this.canvas,ctx=canvas.getContext("2d"),rect=canvas.getBoundingClientRect(),w=Math.max(280,rect.width),h=Math.max(200,rect.height),dpr=window.devicePixelRatio||1;
+    canvas.width=w*dpr;canvas.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+    ctx.font="11px Segoe UI,Arial";ctx.fillStyle="#526174";ctx.strokeStyle="#e8edf4";ctx.lineWidth=1;
+    this.hitboxes=[];
+    const cfg=this.config,data=cfg.data||{},datasets=data.datasets||[],labels=data.labels||[],horizontal=cfg.options?.indexAxis==="y";
+    const fmt=cfg.options?.plugins?.insideLabels?.unit==="ctn"?fmtValue:moneyValue;
+    const legend=(items,y)=>{
+      ctx.font="11px Segoe UI,Arial";let x=12,rowY=y;
+      items.forEach(item=>{
+        const text=item.text;const need=26+ctx.measureText(text).width;
+        if(x+need>w-8){x=12;rowY+=18}
+        ctx.fillStyle=item.color;ctx.fillRect(x,rowY-7,10,10);ctx.fillStyle="#425166";ctx.textAlign="left";ctx.fillText(text,x+15,rowY+1);x+=need;
+      });
+    };
+    if(cfg.type==="doughnut"){
+      const values=datasets[0]?.data||[],sum=values.reduce((a,b)=>a+(Number(b)||0),0),cx=w/2,cy=(h-46)/2,r=Math.min(w/2-22,(h-68)/2),inner=r*.43;
+      let a=-Math.PI/2;
+      values.forEach((v,i)=>{
+        const angle=sum?(Number(v)||0)/sum*Math.PI*2:0,b=a+angle,color=datasets[0].backgroundColor[i%datasets[0].backgroundColor.length];
+        ctx.beginPath();ctx.arc(cx,cy,r,a,b);ctx.arc(cx,cy,inner,b,a,true);ctx.closePath();ctx.fillStyle=color;ctx.fill();
+        if(angle*r>54){const mid=(a+b)/2,rad=(r+inner)/2,x=cx+Math.cos(mid)*rad,y=cy+Math.sin(mid)*rad;
+          ctx.fillStyle="#fff";ctx.textAlign="center";ctx.font="600 10px Segoe UI,Arial";
+          ctx.fillText(String(labels[i]).slice(0,18),x,y-6);ctx.fillText(fmt(v),x,y+7)}
+        a=b;
+      });
+      legend(values.map((v,i)=>({text:labels[i]+" · "+fmt(v),color:datasets[0].backgroundColor[i%datasets[0].backgroundColor.length]})),h-16);
+      return;
+    }
+    if(horizontal){
+      const left=112,right=18,top=14,bottom=34,plotW=w-left-right,plotH=h-top-bottom,ds=datasets[0]||{},values=ds.data||[],max=Math.max(1,...values.map(Number)),step=plotH/Math.max(1,labels.length),barH=Math.min(32,step*.68);
+      for(let t=0;t<=4;t++){const x=left+plotW*t/4;ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,top+plotH);ctx.stroke();ctx.textAlign="center";ctx.fillStyle="#697789";ctx.fillText(fmt(max*t/4),x,top+plotH+17)}
+      labels.forEach((label,i)=>{
+        const y=top+step*i+(step-barH)/2,val=Number(values[i])||0,bw=plotW*val/max;
+        ctx.textAlign="right";ctx.fillStyle="#425166";ctx.fillText(String(label).slice(0,18),left-9,y+barH/2+4);
+        ctx.fillStyle=Array.isArray(ds.backgroundColor)?ds.backgroundColor[i%ds.backgroundColor.length]:ds.backgroundColor;ctx.beginPath();ctx.roundRect(left,y,Math.max(1,bw),barH,5);ctx.fill();
+        ctx.fillStyle=bw>90?"#fff":"#263445";ctx.textAlign=bw>90?"right":"left";ctx.font="600 10px Segoe UI,Arial";ctx.fillText(fmt(val),bw>90?left+bw-6:left+bw+6,y+barH/2+4);ctx.font="11px Segoe UI,Arial";
+        this.hitboxes.push({x:left,y,w:Math.max(bw,18),h:barH,index:i});
+      });
+      return;
+    }
+    const left=58,right=18,top=14,bottom=72,plotW=w-left-right,plotH=h-top-bottom;
+    const stacked=cfg.options?.scales?.x?.stacked===true;
+    const monthTotals=labels.map((_,li)=>datasets.reduce((sum,ds)=>sum+(Number(ds.data[li])||0),0));
+    const max=Math.max(1,...(stacked?monthTotals:datasets.flatMap(ds=>(ds.data||[]).map(Number))));
+    for(let t=0;t<=5;t++){const y=top+plotH*(1-t/5);ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+plotW,y);ctx.stroke();ctx.textAlign="right";ctx.fillStyle="#697789";ctx.fillText(fmt(max*t/5),left-7,y+4)}
+    const groupW=plotW/Math.max(1,labels.length),barW=stacked?Math.min(96,groupW*.62):Math.min(46,groupW/Math.max(1,datasets.length)*.82);
+    labels.forEach((label,li)=>{
+      const groupStart=left+groupW*li+(groupW-barW*(stacked?1:datasets.length))/2;
+      let stackTotal=0;
+      datasets.forEach((ds,di)=>{
+        const value=Number(ds.data[li])||0,bh=plotH*value/max,x=stacked?groupStart:groupStart+di*barW;
+        const y=top+plotH-plotH*(stacked?stackTotal+value:value)/max;
+        ctx.fillStyle=ds.backgroundColor;ctx.beginPath();ctx.roundRect(x,y,Math.max(1,barW-2),Math.max(1,bh),4);ctx.fill();
+        const text=String(ds.label)+" · "+fmt(value);
+        if(bh>Math.min(stacked?28:45,ctx.measureText(text).width+8)){
+          ctx.save();ctx.translate(x+(barW-2)/2,y+bh/2);ctx.rotate(-Math.PI/2);ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="#fff";ctx.font="600 10px Segoe UI,Arial";ctx.fillText(text,0,0);ctx.restore();
+        }
+        if(stacked)stackTotal+=value;
+      });
+      ctx.fillStyle="#526174";ctx.textAlign="center";ctx.fillText(String(label),left+groupW*(li+.5),top+plotH+19);
+    });
+    const legendItems=datasets.map(ds=>({text:ds.label,color:ds.backgroundColor}));legend(legendItems,h-17);
+  }
+}
+const Chart=CanvasChart;
+const fmtValue=n=>Math.round(Number(n)||0).toLocaleString("en-US");
+const moneyValue=n=>{n=Number(n)||0;const a=Math.abs(n);return a>=1e7?(n/1e7).toFixed(2)+" Cr":a>=1e5?(n/1e5).toFixed(2)+" Lac":fmtValue(n)};
 function replaceChart(id,config){
   const old=state.charts.find(c=>c.canvasId===id);if(old){old.destroy();state.charts=state.charts.filter(c=>c!==old)}
   const chart=new Chart(document.getElementById(id),config);chart.canvasId=id;state.charts.push(chart);return chart;
@@ -287,8 +410,15 @@ function drawTrendChart(D,rows,months){
     backgroundColor:chartColors[index%chartColors.length],borderColor:"#fff",borderWidth:1,borderRadius:5,borderSkipped:false,maxBarThickness:46,categoryPercentage:.88,barPercentage:.9
   }));
   document.getElementById("trendTitle").textContent="Month-wise trend by category - "+metric.channel+" "+metric.actual+" "+metric.unit;
+  document.getElementById("trendText").innerHTML=months.map(month=>{
+    const values=categories.map(category=>{
+      const value=rows.filter(r=>r.month===month&&r.category===category).reduce((sum,r)=>sum+r[metric.field],0);
+      return escapeHtml(D.dims.category[category])+": "+metric.formatter(value);
+    });
+    return "<div><b>"+escapeHtml(D.dims.month[month])+"</b> — "+values.join(" <span aria-hidden=\"true\">|</span> ")+"</div>";
+  }).join("");
   replaceChart("trendChart",{type:"bar",data:{labels:months.map(i=>D.dims.month[i]),datasets},
-    options:{responsive:true,maintainAspectRatio:false,scales:{x:{stacked:false,grid:{display:false}},y:{beginAtZero:true,ticks:{callback:v=>metric.formatter(v)}}},
+    options:{responsive:true,maintainAspectRatio:false,scales:{x:{stacked:true,grid:{display:false}},y:{beginAtZero:true,ticks:{callback:v=>metric.formatter(v)}}},
       plugins:{insideLabels:{mode:"column",unit:state.unit},legend:{position:"bottom"},tooltip:{callbacks:{label:c=>c.dataset.label+": "+metric.formatter(c.parsed.y)}}}},plugins:[insideLabels]});
 }
 function drawShareChart(D,rows){
