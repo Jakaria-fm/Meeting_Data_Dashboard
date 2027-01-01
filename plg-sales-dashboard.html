@@ -126,6 +126,58 @@ function parseSheet(matrix,kind){
   const regionWing={},territoryRegion={};rows.forEach(r=>{regionWing[r.region]=r.wing;territoryRegion[r.territory]=r.region});
   return {dims,rows,regionWing,territoryRegion};
 }
+function parseSplitSheet(matrix,sheetKind){
+  let headerRow=-1;
+  for(let i=0;i<Math.min(matrix.length,20);i++){const h=(matrix[i]||[]).map(norm);if(h.includes("wing")&&h.includes("region")&&h.includes("month")){headerRow=i;break}}
+  if(headerRow<0)throw Error("Header row with Wing, Region and Month not found in "+sheetKind.toUpperCase()+" sheet.");
+  const H=matrix[headerRow],c={
+    wing:findCol(H,[h=>h==="wing"]),region:findCol(H,[h=>h==="region"]),territory:findCol(H,[h=>h==="territory"]),
+    month:findCol(H,[h=>h==="month"]),year:findCol(H,[h=>h==="year"||h==="yr"]),category:findCol(H,[h=>h.includes("category")])
+  };
+  if(sheetKind==="target"){
+    c.targetctn=findCol(H,[h=>h==="targetctn"||h==="targetinctn"||h==="targetquantity"]);
+    c.dptargetvalue=findCol(H,[h=>h==="dptargetvalue"||h==="dpvalue"||h==="dptargetinvalue"]);
+    c.tptargetvalue=findCol(H,[h=>h==="tptargetvalue"||h==="tpvalue"||h==="tptargetinvalue"]);
+  }else if(sheetKind==="so"){
+    c.soctn=findCol(H,[h=>h==="soinctn"||h==="soctn"||h==="sinctn"]);
+    c.sovalue=findCol(H,[h=>h==="soinvalue"||h==="sovalue"]);
+  }else{
+    c.secondctn=findCol(H,[h=>h.includes("second")&&h.includes("ctn")]);
+    c.secondvalue=findCol(H,[h=>h.includes("second")&&(h.includes("value")||h.includes("tk"))]);
+  }
+  const required=["wing","region","territory","month","category",...(c.year>=0?["year"]:[])];
+  if(sheetKind==="target")required.push("targetctn","dptargetvalue","tptargetvalue");
+  else if(sheetKind==="so")required.push("soctn","sovalue");
+  else required.push("secondctn","secondvalue");
+  for(const key of required)if(c[key]<0)throw Error('Required "'+key+'" column not found in '+sheetKind.toUpperCase()+" sheet.");
+  const out=[];
+  for(let i=headerRow+1;i<matrix.length;i++){
+    const r=matrix[i]||[],wing=String(r[c.wing]??"").trim(),region=String(r[c.region]??"").trim(),territory=String(r[c.territory]??"").trim(),category=String(r[c.category]??"").trim();
+    if(!wing||!region||/total/i.test(wing))continue;
+    const year=c.year>=0?String(r[c.year]??"").trim():"";
+    const month=monthLabel(year?(String(r[c.month]??"").trim()+"-"+year).replace(/\s+/g,""):r[c.month]).label;
+    if(!month)continue;
+    const item={wing,region,territory,month,year,category,targetctn:0,dptargetvalue:0,tptargetvalue:0,soctn:0,sovalue:0,secondctn:0,secondvalue:0};
+    for(const field of required.filter(x=>["targetctn","dptargetvalue","tptargetvalue","soctn","sovalue","secondctn","secondvalue"].includes(x)))item[field]=Number(r[c[field]])||0;
+    out.push(item);
+  }
+  return out;
+}
+function mergeSplitSheets(sheets){
+  const merged=new Map();
+  for(const kind of ["target","so","secondary"]){
+    const sheet=sheets.get(kind);if(!sheet)throw Error("Workbook must include Target, SO and Secondary sheets.");
+    parseSplitSheet(sheet,kind).forEach(item=>{
+      const key=JSON.stringify([item.wing,item.region,item.territory,item.month,item.category]);
+      if(!merged.has(key))merged.set(key,{...item});
+      else for(const field of ["targetctn","dptargetvalue","tptargetvalue","soctn","sovalue","secondctn","secondvalue"])merged.get(key)[field]+=item[field];
+    });
+  }
+  const header=["Wing","Region","Territory","Month","Category","Target in CTN","DP Target in Value","TP Target in Value","SO in CTN","SO in Value","Second. In CTN.","Second. In Value"];
+  const matrix=[header,...[...merged.values()].map(x=>[x.wing,x.region,x.territory,x.month,x.category,x.targetctn,x.dptargetvalue,x.tptargetvalue,x.soctn,x.sovalue,x.secondctn,x.secondvalue])];
+  const parsed=parseSheet(matrix,"primary");
+  return {primary:parsed,secondary:parsed};
+}
 async function readWorkbook(buffer){
   const files=await readZip(buffer),text=async name=>{
     const bytes=files.get(name);if(!bytes)return null;return new TextDecoder().decode(bytes);
@@ -151,11 +203,18 @@ async function readWorkbook(buffer){
       });return cells;
     });
   };
-  const sheets=Array.from(workbook.getElementsByTagNameNS("*","sheet")),data={},matrices=[];
+  const sheets=Array.from(workbook.getElementsByTagNameNS("*","sheet")),data={},matrices=[],splitSheets=new Map();
   for(const sheet of sheets){
     const name=sheet.getAttribute("name"),rid=sheet.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships","id");
     const target=relMap[rid];if(!target)continue;
     const matrix=await sheetMatrix(target);matrices.push({name,matrix});
+    const normalized=name.trim().toLowerCase();
+    if(["target","so","secondary"].includes(normalized))splitSheets.set(normalized,matrix);
+  }
+  if(["target","so","secondary"].every(kind=>splitSheets.has(kind))){
+    return mergeSplitSheets(splitSheets);
+  }
+  for(const {name,matrix} of matrices){
     const kind=["primary","secondary"].find(k=>sheetAliases[k].includes(name.trim().toLowerCase()));
     if(kind)data[kind]=parseSheet(matrix,kind);
   }
@@ -196,7 +255,7 @@ function upload(){
 }
 function escapeHtml(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function showUpload(message=""){
-  app.innerHTML='<div class="drop" id="drop"><div style="font-size:40px">📁</div><h2>Upload Excel workbook</h2><p>Drop a file here or click to choose.<br>Supported sheets: Primary, Secondary, RAW_IMS, RAW_SO or RAW Data.</p><p class="muted">Supported RAW columns: Wing, Region, Territory, Month, Year, Category, Target CTN, DP Target Value, TP Target Value, SO in CTN/Value, Secod. In Ctn./Second. In Value.</p>'+(message?'<p class="error">'+escapeHtml(message)+'</p>':'')+'</div>';
+  app.innerHTML='<div class="drop" id="drop"><div style="font-size:40px">📁</div><h2>Upload Excel workbook</h2><p>Drop a file here or click to choose.<br>Supported: Target, SO and Secondary sheets, or a combined Primary/Secondary RAW sheet.</p><p class="muted">Split sheets must share Wing, Region, Territory, Month, Year and Category columns.</p>'+(message?'<p class="error">'+escapeHtml(message)+'</p>':'')+'</div>';
   const drop=document.getElementById("drop");drop.onclick=()=>fileInput.click();
   drop.ondragover=e=>{e.preventDefault();drop.classList.add("hover")};drop.ondragleave=()=>drop.classList.remove("hover");
   drop.ondrop=e=>{e.preventDefault();drop.classList.remove("hover");if(e.dataTransfer.files[0]){fileInput.files=e.dataTransfer.files;upload()}};
