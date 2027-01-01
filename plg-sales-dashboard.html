@@ -29,8 +29,6 @@ select{min-width:130px;padding:7px 8px;border:1px solid #cfd8e6;border-radius:8p
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.panel{padding:13px;min-width:0;margin-bottom:12px}
 .panel h2{font-size:14px;color:var(--blue);margin:0 0 10px}.chartbox{height:310px;position:relative}.chartbox canvas{display:block;width:100%;height:100%}
 .trend-panel{grid-column:1/-1}.trend-chartbox{height:500px}
-.chart-text{border-top:1px solid #e8edf4;margin-top:12px;padding-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:7px 16px}
-.chart-text div{font-size:12px;line-height:1.55;color:#425166}.chart-text b{color:var(--blue)}
 .scroll{max-height:360px;overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}
 th{position:sticky;top:0;background:#e8eef8;color:var(--blue);text-align:right;padding:8px}
 td{padding:7px 8px;text-align:right;border-bottom:1px solid #eef1f6}th:first-child,td:first-child{text-align:left}
@@ -227,7 +225,7 @@ function render(){
   app.innerHTML=
     '<div class="filters"><div class="seg">Measure<div class="seg-buttons"><button id="unitCtn" class="'+(state.unit==="ctn"?"on":"")+'">CTN</button><button id="unitValue" class="'+(state.unit==="value"?"on":"")+'">Value</button></div></div>'+selectHtml("year","Year",years,f.y,"All Years")+selectHtml("wing","Wing",wings,f.w,"All Wings")+selectHtml("region","Region",regions,f.r,"All Regions")+selectHtml("territory","Territory",territories,f.t,"All Territories")+selectHtml("category","Category",cats,f.c,"All Categories")+selectHtml("from","From month",months,f.a,null)+selectHtml("to","To month",months,f.b,null)+'<button class="btn" id="reset">Reset</button></div>'+
     '<div class="note" id="note"></div><section class="kpis" id="kpis"></section>'+
-    '<section class="panel trend-panel"><h2 id="trendTitle">Month-wise trend by category</h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div><div class="chart-text" id="trendText"></div></section>'+
+    '<section class="panel trend-panel"><h2 id="trendTitle">Month-wise trend by category</h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div></section>'+
     '<section class="panel trend-panel"><h2 id="targetTrendTitle">Target vs SO trend</h2><div class="chartbox"><canvas id="targetTrendChart"></canvas></div></section>'+
     '<section class="panel"><h2 id="shareTitle">Category share</h2><div class="chartbox"><canvas id="shareChart"></canvas></div></section>'+
     '<div class="grid"><section class="panel"><h2 id="drillTitle">Top 6 wings (click a bar to drill down)</h2><div class="chartbox"><canvas id="wingsChart"></canvas></div></section><section class="panel"><h2>Breakdown by wing</h2><div class="scroll" id="breakdown"></div></section></div>';
@@ -336,6 +334,28 @@ class CanvasChart{
       });
       legend(datasets.map(ds=>({text:ds.label,color:ds.borderColor})),h-14);return;
     }
+    if(cfg.type==="combo"){
+      const left=64,right=24,top=20,bottom=62,plotW=w-left-right,plotH=h-top-bottom;
+      const barSets=datasets.filter(ds=>ds.type!=="line"),lineSets=datasets.filter(ds=>ds.type==="line");
+      const values=datasets.flatMap(ds=>(ds.data||[]).map(Number)),max=Math.max(1,...values);
+      for(let t=0;t<=5;t++){const y=top+plotH*(1-t/5);ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+plotW,y);ctx.stroke();ctx.textAlign="right";ctx.fillStyle="#697789";ctx.fillText(cfg.options.valueMode?moneyValue(max*t/5):fmt(max*t/5),left-8,y+4)}
+      const groupW=plotW/Math.max(1,labels.length),barW=Math.min(42,groupW/Math.max(1,barSets.length)*.72),centers=[];
+      labels.forEach((label,li)=>{
+        const groupStart=left+groupW*li+(groupW-barW*barSets.length)/2,center=left+groupW*(li+.5);centers.push(center);
+        barSets.forEach((ds,di)=>{
+          const value=Number(ds.data[li])||0,bh=plotH*value/max,x=groupStart+di*barW,y=top+plotH-bh;
+          ctx.fillStyle=ds.backgroundColor;ctx.beginPath();ctx.roundRect(x,y,Math.max(1,barW-2),Math.max(1,bh),4);ctx.fill();
+        });
+        ctx.fillStyle="#526174";ctx.textAlign="center";ctx.fillText(String(label),center,top+plotH+20);
+      });
+      lineSets.forEach(ds=>{
+        ctx.beginPath();ctx.strokeStyle=ds.borderColor;ctx.lineWidth=3;ctx.lineJoin="round";
+        (ds.data||[]).forEach((value,i)=>{const x=centers[i],y=top+plotH-plotH*(Number(value)||0)/max;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+        ctx.stroke();
+        (ds.data||[]).forEach((value,i)=>{const x=centers[i],y=top+plotH-plotH*(Number(value)||0)/max;ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fillStyle=ds.borderColor;ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.stroke()});
+      });
+      legend(datasets.filter(ds=>ds.legend!==false).map(ds=>({text:ds.label,color:ds.backgroundColor||ds.borderColor})),h-14);return;
+    }
     if(horizontal){
       const left=112,right=18,top=14,bottom=34,plotW=w-left-right,plotH=h-top-bottom,ds=datasets[0]||{},values=ds.data||[],max=Math.max(1,...values.map(Number)),step=plotH/Math.max(1,labels.length),barH=Math.min(32,step*.68);
       for(let t=0;t<=4;t++){const x=left+plotW*t/4;ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,top+plotH);ctx.stroke();ctx.textAlign="center";ctx.fillStyle="#697789";ctx.fillText(fmt(max*t/4),x,top+plotH+17)}
@@ -425,13 +445,6 @@ function drawTrendChart(D,rows,months){
     backgroundColor:chartColors[index%chartColors.length],borderColor:"#fff",borderWidth:1,borderRadius:5,borderSkipped:false,maxBarThickness:46,categoryPercentage:.88,barPercentage:.9
   }));
   document.getElementById("trendTitle").textContent="Month-wise trend by category - "+metric.channel+" "+metric.actual+" "+metric.unit;
-  document.getElementById("trendText").innerHTML=months.map(month=>{
-    const values=categories.map(category=>{
-      const value=rows.filter(r=>r.month===month&&r.category===category).reduce((sum,r)=>sum+r[metric.field],0);
-      return escapeHtml(D.dims.category[category])+": "+metric.formatter(value);
-    });
-    return "<div><b>"+escapeHtml(D.dims.month[month])+"</b> — "+values.join(" <span aria-hidden=\"true\">|</span> ")+"</div>";
-  }).join("");
   replaceChart("trendChart",{type:"bar",data:{labels:months.map(i=>D.dims.month[i]),datasets},
     options:{responsive:true,maintainAspectRatio:false,scales:{x:{stacked:true,grid:{display:false}},y:{beginAtZero:true,ticks:{callback:v=>metric.formatter(v)}}},
       plugins:{insideLabels:{mode:"column",unit:state.unit},legend:{position:"bottom"},tooltip:{callbacks:{label:c=>c.dataset.label+": "+metric.formatter(c.parsed.y)}}}},plugins:[insideLabels]});
@@ -441,10 +454,13 @@ function drawTargetTrendChart(D,rows,months){
   const totalByMonth=(field,month)=>rows.filter(r=>r.month===month).reduce((sum,r)=>sum+r[field],0);
   const targetLabel=metric.targetLabel,actualLabel=metric.actual+" "+metric.unit;
   document.getElementById("targetTrendTitle").textContent=targetLabel+" vs "+actualLabel+" trend";
-  replaceChart("targetTrendChart",{type:"line",data:{labels:months.map(i=>D.dims.month[i]),datasets:[
-    {label:targetLabel,data:months.map(m=>totalByMonth(metric.target,m)),borderColor:"#0b3c7d"},
-    {label:actualLabel,data:months.map(m=>totalByMonth(metric.field,m)),borderColor:"#d7263d"}
-  ]},options:{responsive:true,maintainAspectRatio:false,plugins:{insideLabels:{unit:state.unit},legend:{position:"bottom"}},scales:{y:{beginAtZero:true,ticks:{callback:v=>metric.formatter(v)}}}}});
+  const targets=months.map(m=>totalByMonth(metric.target,m)),actuals=months.map(m=>totalByMonth(metric.field,m));
+  replaceChart("targetTrendChart",{type:"combo",data:{labels:months.map(i=>D.dims.month[i]),datasets:[
+    {label:targetLabel,data:targets,backgroundColor:"#0b3c7d"},
+    {label:actualLabel,data:actuals,backgroundColor:"#d7263d"},
+    {label:targetLabel+" trend",data:targets,type:"line",borderColor:"#0b3c7d",legend:false},
+    {label:actualLabel+" trend",data:actuals,type:"line",borderColor:"#d7263d",legend:false}
+  ]},options:{responsive:true,maintainAspectRatio:false,valueMode:state.unit==="value",plugins:{legend:{position:"bottom"}},scales:{y:{beginAtZero:true,ticks:{callback:v=>metric.formatter(v)}}}}});
 }
 function drawShareChart(D,rows){
   const metric=activeMetric(),totalsByCategory=new Map();rows.forEach(r=>totalsByCategory.set(r.category,(totalsByCategory.get(r.category)||0)+r[metric.field]));
