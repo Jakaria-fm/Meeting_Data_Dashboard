@@ -228,6 +228,7 @@ function render(){
     '<div class="filters"><div class="seg">Measure<div class="seg-buttons"><button id="unitCtn" class="'+(state.unit==="ctn"?"on":"")+'">CTN</button><button id="unitValue" class="'+(state.unit==="value"?"on":"")+'">Value</button></div></div>'+selectHtml("year","Year",years,f.y,"All Years")+selectHtml("wing","Wing",wings,f.w,"All Wings")+selectHtml("region","Region",regions,f.r,"All Regions")+selectHtml("territory","Territory",territories,f.t,"All Territories")+selectHtml("category","Category",cats,f.c,"All Categories")+selectHtml("from","From month",months,f.a,null)+selectHtml("to","To month",months,f.b,null)+'<button class="btn" id="reset">Reset</button></div>'+
     '<div class="note" id="note"></div><section class="kpis" id="kpis"></section>'+
     '<section class="panel trend-panel"><h2 id="trendTitle">Month-wise trend by category</h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div><div class="chart-text" id="trendText"></div></section>'+
+    '<section class="panel trend-panel"><h2 id="targetTrendTitle">Target vs SO trend</h2><div class="chartbox"><canvas id="targetTrendChart"></canvas></div></section>'+
     '<section class="panel"><h2 id="shareTitle">Category share</h2><div class="chartbox"><canvas id="shareChart"></canvas></div></section>'+
     '<div class="grid"><section class="panel"><h2 id="drillTitle">Top 6 wings (click a bar to drill down)</h2><div class="chartbox"><canvas id="wingsChart"></canvas></div></section><section class="panel"><h2>Breakdown by wing</h2><div class="scroll" id="breakdown"></div></section></div>';
   document.querySelectorAll(".tab[data-channel]").forEach(b=>{b.classList.toggle("on",b.dataset.channel===state.channel);b.onclick=()=>{state.channel=b.dataset.channel;if(state.data[b.dataset.channel])state.sheet=b.dataset.channel;render()}});
@@ -277,7 +278,7 @@ function drawDashboard(D,rows){
   const months=Array.from(new Set(rows.map(r=>r.month))).sort((a,b)=>a-b), labels=months.map(i=>D.dims.month[i]);
   const note=months.length?months.length+" month-year period"+(months.length===1?"":"s")+" · "+rows.length.toLocaleString("en-US")+" rows":"No rows match the selected filters.";
   document.getElementById("note").textContent=note;
-  drawTrendChart(D,rows,months);drawShareChart(D,rows);drawDrillChart(D,rows);drawBreakdown(D,rows);
+  drawTrendChart(D,rows,months);drawTargetTrendChart(D,rows,months);drawShareChart(D,rows);drawDrillChart(D,rows);drawBreakdown(D,rows);
 }
 const chartColors=["#0b3c7d","#d7263d","#f4a261","#2a9d8f","#8e6bbf","#3d8bd9","#6c757d","#e9c46a","#16834b","#c05687"];
 class CanvasChart{
@@ -320,6 +321,20 @@ class CanvasChart{
       });
       legend(values.map((v,i)=>({text:labels[i]+" · "+fmt(v),color:datasets[0].backgroundColor[i%datasets[0].backgroundColor.length]})),h-16);
       return;
+    }
+    if(cfg.type==="line"){
+      const left=64,right=24,top=20,bottom=62,plotW=w-left-right,plotH=h-top-bottom;
+      const values=datasets.flatMap(ds=>(ds.data||[]).map(Number)),max=Math.max(1,...values);
+      for(let t=0;t<=5;t++){const y=top+plotH*(1-t/5);ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+plotW,y);ctx.stroke();ctx.textAlign="right";ctx.fillStyle="#697789";ctx.fillText(fmt(max*t/5),left-8,y+4)}
+      const step=plotW/Math.max(1,labels.length-1);
+      labels.forEach((label,i)=>{const x=labels.length===1?left+plotW/2:left+i*step;ctx.fillStyle="#526174";ctx.textAlign="center";ctx.fillText(String(label),x,top+plotH+20)});
+      datasets.forEach(ds=>{
+        ctx.beginPath();ctx.strokeStyle=ds.borderColor;ctx.lineWidth=3;ctx.lineJoin="round";
+        (ds.data||[]).forEach((value,i)=>{const x=labels.length===1?left+plotW/2:left+i*step,y=top+plotH-plotH*(Number(value)||0)/max;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+        ctx.stroke();
+        (ds.data||[]).forEach((value,i)=>{const x=labels.length===1?left+plotW/2:left+i*step,y=top+plotH-plotH*(Number(value)||0)/max;ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fillStyle=ds.borderColor;ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.stroke()});
+      });
+      legend(datasets.map(ds=>({text:ds.label,color:ds.borderColor})),h-14);return;
     }
     if(horizontal){
       const left=112,right=18,top=14,bottom=34,plotW=w-left-right,plotH=h-top-bottom,ds=datasets[0]||{},values=ds.data||[],max=Math.max(1,...values.map(Number)),step=plotH/Math.max(1,labels.length),barH=Math.min(32,step*.68);
@@ -420,6 +435,16 @@ function drawTrendChart(D,rows,months){
   replaceChart("trendChart",{type:"bar",data:{labels:months.map(i=>D.dims.month[i]),datasets},
     options:{responsive:true,maintainAspectRatio:false,scales:{x:{stacked:true,grid:{display:false}},y:{beginAtZero:true,ticks:{callback:v=>metric.formatter(v)}}},
       plugins:{insideLabels:{mode:"column",unit:state.unit},legend:{position:"bottom"},tooltip:{callbacks:{label:c=>c.dataset.label+": "+metric.formatter(c.parsed.y)}}}},plugins:[insideLabels]});
+}
+function drawTargetTrendChart(D,rows,months){
+  const metric=activeMetric();
+  const totalByMonth=(field,month)=>rows.filter(r=>r.month===month).reduce((sum,r)=>sum+r[field],0);
+  const targetLabel=metric.targetLabel,actualLabel=metric.actual+" "+metric.unit;
+  document.getElementById("targetTrendTitle").textContent=targetLabel+" vs "+actualLabel+" trend";
+  replaceChart("targetTrendChart",{type:"line",data:{labels:months.map(i=>D.dims.month[i]),datasets:[
+    {label:targetLabel,data:months.map(m=>totalByMonth(metric.target,m)),borderColor:"#0b3c7d"},
+    {label:actualLabel,data:months.map(m=>totalByMonth(metric.field,m)),borderColor:"#d7263d"}
+  ]},options:{responsive:true,maintainAspectRatio:false,plugins:{insideLabels:{unit:state.unit},legend:{position:"bottom"}},scales:{y:{beginAtZero:true,ticks:{callback:v=>metric.formatter(v)}}}}});
 }
 function drawShareChart(D,rows){
   const metric=activeMetric(),totalsByCategory=new Map();rows.forEach(r=>totalsByCategory.set(r.category,(totalsByCategory.get(r.category)||0)+r[metric.field]));
