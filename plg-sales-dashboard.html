@@ -434,15 +434,28 @@ class CanvasChart{
       legend(datasets.filter(ds=>ds.legend!==false).map(ds=>({text:ds.label,color:ds.backgroundColor||ds.borderColor})),h-14);return;
     }
     if(horizontal){
-      const left=112,right=18,top=14,bottom=34,plotW=w-left-right,plotH=h-top-bottom,ds=datasets[0]||{},values=ds.data||[],max=Math.max(1,...values.map(Number)),step=plotH/Math.max(1,labels.length),barH=Math.min(32,step*.68);
+      const left=130,right=22,top=14,bottom=52,plotW=w-left-right,plotH=h-top-bottom,stacked=cfg.options?.scales?.x?.stacked===true;
+      const totals=labels.map((_,i)=>datasets.reduce((sum,ds)=>sum+(Number(ds.data[i])||0),0));
+      const max=Math.max(1,...(stacked?totals:datasets.flatMap(ds=>(ds.data||[]).map(Number)))),step=plotH/Math.max(1,labels.length),barH=Math.min(36,step*.72);
       for(let t=0;t<=4;t++){const x=left+plotW*t/4;ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,top+plotH);ctx.stroke();ctx.textAlign="center";ctx.fillStyle="#697789";ctx.fillText(fmt(max*t/4),x,top+plotH+17)}
       labels.forEach((label,i)=>{
-        const y=top+step*i+(step-barH)/2,val=Number(values[i])||0,bw=plotW*val/max;
+        const y=top+step*i+(step-barH)/2;let offset=0;
         ctx.textAlign="right";ctx.fillStyle="#425166";ctx.fillText(String(label).slice(0,18),left-9,y+barH/2+4);
-        ctx.fillStyle=Array.isArray(ds.backgroundColor)?ds.backgroundColor[i%ds.backgroundColor.length]:ds.backgroundColor;ctx.beginPath();ctx.roundRect(left,y,Math.max(1,bw),barH,5);ctx.fill();
-        ctx.fillStyle=bw>90?"#fff":"#263445";ctx.textAlign=bw>90?"right":"left";ctx.font="600 10px Segoe UI,Arial";ctx.fillText(fmt(val),bw>90?left+bw-6:left+bw+6,y+barH/2+4);ctx.font="11px Segoe UI,Arial";
-        this.hitboxes.push({x:left,y,w:Math.max(bw,18),h:barH,index:i});
+        datasets.forEach((ds,di)=>{
+          const val=Number(ds.data[i])||0;if(val<=0)return;
+          const bw=plotW*val/max,x=left+offset,yTop=y;
+          ctx.save();ctx.beginPath();ctx.rect(x,yTop,Math.max(1,bw),barH);ctx.clip();
+          ctx.fillStyle=Array.isArray(ds.backgroundColor)?ds.backgroundColor[i%ds.backgroundColor.length]:ds.backgroundColor;
+          ctx.beginPath();ctx.roundRect(x,yTop,Math.max(1,bw),barH,stacked?0:5);ctx.fill();
+          const valueText=cfg.options?.valueMode?moneyValue(val):fmt(val),fullText=String(ds.label)+" · "+valueText;
+          let fontSize=10;ctx.font="600 "+fontSize+"px Segoe UI,Arial";
+          while(fontSize>7&&ctx.measureText(fullText).width>bw-8){fontSize--;ctx.font="600 "+fontSize+"px Segoe UI,Arial"}
+          if(ctx.measureText(fullText).width<=bw-6){ctx.fillStyle="#fff";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(fullText,x+bw/2,yTop+barH/2)}
+          ctx.restore();offset+=bw;
+        });
+        this.hitboxes.push({x:left,y,w:Math.max(offset,18),h:barH,index:i});
       });
+      if(stacked)legend(datasets.map(ds=>({text:ds.label,color:Array.isArray(ds.backgroundColor)?ds.backgroundColor[0]:ds.backgroundColor})),h-13);
       return;
     }
     const left=58,right=18,top=14,bottom=72,plotW=w-left-right,plotH=h-top-bottom;
@@ -555,14 +568,17 @@ function drawShareChart(D,rows){
 function drawDrillChart(D,rows){
   const metric=activeMetric();
   const f=state.filters[state.sheet],level=f.t!=null?"month":f.r!=null?"territory":f.w!=null?"region":"wing";
-  const names={wing:"Wings",region:"Regions",territory:"Territories",month:"Month"},groups=new Map();
-  rows.forEach(r=>{const id=r[level];groups.set(id,(groups.get(id)||0)+r[metric.field])});
-  let items=[...groups].map(([id,value])=>({id,name:level==="month"?D.dims.month[id]:clean(D.dims[level][id]),value}));
-  items.sort(level==="month"?(a,b)=>a.id-b.id:(a,b)=>b.value-a.value);
+  const names={wing:"Wings",region:"Regions",territory:"Territories",month:"Month"},groups=new Map(),categories=[...new Set(rows.map(r=>r.category))];
+  rows.forEach(r=>{
+    const id=r[level];if(!groups.has(id))groups.set(id,new Map());
+    const byCategory=groups.get(id);byCategory.set(r.category,(byCategory.get(r.category)||0)+r[metric.field]);
+  });
+  let items=[...groups].map(([id,values])=>({id,name:level==="month"?D.dims.month[id]:clean(D.dims[level][id]),values,total:[...values.values()].reduce((a,b)=>a+b,0)}));
+  items.sort(level==="month"?(a,b)=>a.id-b.id:(a,b)=>b.total-a.total);
   if(level!=="month")items=items.slice(0,6);
-  document.getElementById("drillTitle").textContent=level==="month"?"Month-wise - "+metric.channel+" "+metric.actual+" "+metric.unit:"Top 6 "+names[level].toLowerCase()+" - "+metric.channel+" "+metric.actual+" "+metric.unit+" (click a bar to drill down)";
-  const chart=replaceChart("wingsChart",{type:"bar",data:{labels:items.map(x=>x.name),datasets:[{data:items.map(x=>x.value),labels:items.map(x=>x.name),backgroundColor:items.map((_,i)=>chartColors[i%chartColors.length]),borderRadius:6,borderSkipped:false,maxBarThickness:32}]},
-    options:{indexAxis:"y",responsive:true,maintainAspectRatio:false,scales:{x:{beginAtZero:true,ticks:{callback:v=>money(v)},grid:{color:"#edf1f7"}},y:{grid:{display:false}}},
+  document.getElementById("drillTitle").textContent=(level==="month"?"Month-wise": "Top 6 "+names[level].toLowerCase())+" by category - "+metric.channel+" "+metric.actual+" "+metric.unit+(level==="month"?"":" (click a bar to drill down)");
+  const chart=replaceChart("wingsChart",{type:"bar",data:{labels:items.map(x=>x.name),datasets:categories.map((category,index)=>({label:clean(D.dims.category[category]),data:items.map(item=>item.values.get(category)||0),backgroundColor:chartColors[index%chartColors.length]}))},
+    options:{indexAxis:"y",valueMode:state.unit==="value",responsive:true,maintainAspectRatio:false,scales:{x:{stacked:true,beginAtZero:true,ticks:{callback:v=>metric.formatter(v)},grid:{color:"#edf1f7"}},y:{stacked:true,grid:{display:false}}},
       plugins:{insideLabels:{mode:"bar",unit:state.unit},legend:{display:false},tooltip:{callbacks:{label:c=>metric.formatter(c.parsed.x)}}},
       onClick:(event,elements)=>{if(!elements.length||level==="month")return;const id=items[elements[0].index].id,stateFilter=state.filters[state.sheet];
         if(level==="wing"){stateFilter.w=id;stateFilter.r=null;stateFilter.t=null}
