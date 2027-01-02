@@ -26,11 +26,16 @@ select{min-width:130px;padding:7px 8px;border:1px solid #cfd8e6;border-radius:8p
 .kpi-card{padding:12px 14px;border-left:4px solid var(--blue)}.kpi-card:nth-child(even){border-left-color:var(--red)}
 .kpi-card span{font-size:10px;color:var(--muted);text-transform:uppercase;font-weight:700;letter-spacing:.3px}
 .kpi-card b{display:block;font-size:20px;margin-top:5px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.panel{padding:13px;min-width:0;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.trend-share-grid{grid-template-columns:minmax(0,2fr) minmax(320px,1fr);align-items:stretch}.trend-share-grid .panel{height:100%}.panel{padding:13px;min-width:0;margin-bottom:12px}
 .panel h2{font-size:14px;color:var(--blue);margin:0 0 10px}.chartbox{height:310px;position:relative}.chartbox canvas{display:block;width:100%;height:100%}
-.trend-panel{grid-column:1/-1}.trend-chartbox{height:500px}
-.chart-text{border-top:1px solid #e8edf4;margin-top:12px;padding-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:7px 16px}
-.chart-text div{font-size:12px;line-height:1.55;color:#425166}.chart-text b{color:var(--blue)}
+.trend-chartbox{height:500px}.trend-share-grid .chartbox{height:500px}
+.breakdown-table{width:max-content;min-width:100%;white-space:nowrap}
+.panel,.kpi-card{animation:rise-in .38s ease both}.panel:nth-of-type(2n){animation-delay:.035s}
+.chartbox canvas{animation:chart-in .42s ease both}
+.heading-icon{display:inline-grid;place-items:center;width:25px;height:25px;margin-right:6px;border-radius:8px;background:#e8eef8;color:var(--blue);font-size:15px;vertical-align:middle}
+@keyframes rise-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@keyframes chart-in{from{opacity:.55}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}}
 .scroll{max-height:360px;overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}
 th{position:sticky;top:0;background:#e8eef8;color:var(--blue);text-align:right;padding:8px}
 td{padding:7px 8px;text-align:right;border-bottom:1px solid #eef1f6}th:first-child,td:first-child{text-align:left}
@@ -273,28 +278,35 @@ function render(){
   const D=state.data[state.sheet],d=D.dims;
   if(!D){showUpload("That sheet is unavailable.");return}
   const f=state.filters[state.sheet]||(state.filters[state.sheet]={y:null,w:null,r:null,t:null,c:null,a:0,b:d.month.length-1});
-  const wings=d.wing.map((name,id)=>({id,name:clean(name)}));
   const years=[...new Set(D.rows.map(r=>r.year))].sort((a,b)=>a==="Unknown"?1:b==="Unknown"?-1:Number(a)-Number(b)).map(year=>({id:year,name:year}));
+  const wingIds=new Set(D.rows.filter(r=>f.y==null||r.year===f.y).map(r=>r.wing));
+  const wings=d.wing.map((name,id)=>({id,name:clean(name)})).filter(x=>wingIds.has(x.id));
   const regionIds=new Set(D.rows.filter(r=>(f.y==null||r.year===f.y)&&(f.w==null||r.wing===f.w)).map(r=>r.region));
   const regions=d.region.map((name,id)=>({id,name:clean(name)})).filter(x=>regionIds.has(x.id));
   const territoryIds=new Set(D.rows.filter(r=>(f.y==null||r.year===f.y)&&(f.w==null||r.wing===f.w)&&(f.r==null||r.region===f.r)).map(r=>r.territory));
   const territories=d.territory.map((name,id)=>({id,name:clean(name)})).filter(x=>territoryIds.has(x.id));
   const cats=d.category.map((name,id)=>({id,name:clean(name)})).filter(x=>D.rows.some(r=>r.category===x.id&&(f.y==null||r.year===f.y)&&(f.w==null||r.wing===f.w)&&(f.r==null||r.region===f.r)&&(f.t==null||r.territory===f.t)));
   if(f.r!=null&&!regions.some(x=>x.id===f.r))f.r=null;if(f.t!=null&&!territories.some(x=>x.id===f.t))f.t=null;if(f.c!=null&&!cats.some(x=>x.id===f.c))f.c=null;
-  const months=d.month.map((name,id)=>({id,name}));
+  const validMonthIds=[...new Set(D.rows.filter(r=>f.y==null||r.year===f.y).map(r=>r.month))].sort((a,b)=>a-b);
+  if(validMonthIds.length&&(!validMonthIds.includes(f.a)||!validMonthIds.includes(f.b))){f.a=validMonthIds[0];f.b=validMonthIds[validMonthIds.length-1]}
+  const months=d.month.map((name,id)=>({id,name})).filter(x=>validMonthIds.includes(x.id));
   const sheets=["primary","secondary"].filter(k=>state.data[k]);
   app.innerHTML=
     '<div class="filters"><div class="seg">Measure<div class="seg-buttons"><button id="unitCtn" class="'+(state.unit==="ctn"?"on":"")+'">CTN</button><button id="unitValue" class="'+(state.unit==="value"?"on":"")+'">Value</button></div></div>'+selectHtml("year","Year",years,f.y,"All Years")+selectHtml("wing","Wing",wings,f.w,"All Wings")+selectHtml("region","Region",regions,f.r,"All Regions")+selectHtml("territory","Territory",territories,f.t,"All Territories")+selectHtml("category","Category",cats,f.c,"All Categories")+selectHtml("from","From month",months,f.a,null)+selectHtml("to","To month",months,f.b,null)+'<button class="btn" id="reset">Reset</button></div>'+
     '<div class="note" id="note"></div><section class="kpis" id="kpis"></section>'+
-    '<section class="panel trend-panel"><h2 id="trendTitle">Month-wise trend by category</h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div><div class="chart-text" id="trendText"></div></section>'+
-    '<section class="panel trend-panel"><h2 id="targetTrendTitle">Target, Primary and Secondary trend</h2><div class="chartbox"><canvas id="targetTrendChart"></canvas></div></section>'+
-    '<section class="panel"><h2 id="shareTitle">Category share</h2><div class="chartbox"><canvas id="shareChart"></canvas></div></section>'+
-    '<div class="grid"><section class="panel"><h2 id="drillTitle">Top 6 wings (click a bar to drill down)</h2><div class="chartbox"><canvas id="wingsChart"></canvas></div></section><section class="panel"><h2>Breakdown by wing</h2><div class="scroll" id="breakdown"></div></section></div>';
+    '<div class="grid trend-share-grid"><section class="panel"><h2><span class="heading-icon" aria-hidden="true">▥</span><span id="trendTitle">Month-wise trend by category</span></h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div></section>'+
+    '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">◉</span><span id="shareTitle">Category share</span></h2><div class="chartbox"><canvas id="shareChart"></canvas></div></section></div>'+
+    '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">↗</span><span id="targetTrendTitle">Target, Primary and Secondary trend</span></h2><div class="chartbox"><canvas id="targetTrendChart"></canvas></div></section>'+
+    '<div class="grid"><section class="panel"><h2><span class="heading-icon" aria-hidden="true">▤</span><span id="drillTitle">Top 6 wings (click a bar to drill down)</span></h2><div class="chartbox"><canvas id="wingsChart"></canvas></div></section><section class="panel"><h2><span class="heading-icon" aria-hidden="true">▦</span>Breakdown by wing</h2><div class="scroll" id="breakdown"></div></section></div>';
   document.querySelectorAll(".tab[data-channel]").forEach(b=>{b.classList.toggle("on",b.dataset.channel===state.channel);b.onclick=()=>{state.channel=b.dataset.channel;if(state.data[b.dataset.channel])state.sheet=b.dataset.channel;render()}});
   document.getElementById("unitCtn").onclick=()=>{state.unit="ctn";render()};
   document.getElementById("unitValue").onclick=()=>{state.unit="value";render()};
   const change=(id,fn)=>document.getElementById(id).onchange=e=>{fn(e.target.value===""?null:Number(e.target.value));if(f.a>f.b)[f.a,f.b]=[f.b,f.a];render()};
-  document.getElementById("year").onchange=e=>{f.y=e.target.value||null;f.r=null;f.t=null;f.c=null;f.a=0;f.b=d.month.length-1;render()};
+  document.getElementById("year").onchange=e=>{
+    f.y=e.target.value||null;f.r=null;f.t=null;f.c=null;
+    const range=[...new Set(D.rows.filter(r=>f.y==null||r.year===f.y).map(r=>r.month))].sort((a,b)=>a-b);
+    f.a=range[0]??0;f.b=range[range.length-1]??d.month.length-1;render();
+  };
   change("wing",v=>{f.w=v;f.r=null;f.t=null});change("region",v=>{f.r=v;f.t=null});change("territory",v=>f.t=v);change("category",v=>f.c=v);
   change("from",v=>f.a=v??0);change("to",v=>f.b=v??d.month.length-1);
   document.getElementById("reset").onclick=()=>{state.filters[state.sheet]={y:null,w:null,r:null,t:null,c:null,a:0,b:d.month.length-1};render()};
@@ -312,7 +324,10 @@ function activeMetric(){
     actual:secondary?"Second.":"SO",targetLabel:state.unit==="ctn"?"Target CTN":(secondary?"TP Target Value":"DP Target Value")};
 }
 function drawDashboard(D,rows){
-  const s=totals(rows),cards=[],card=(label,value)=>cards.push('<div class="kpi-card"><span>'+label+'</span><b>'+value+'</b></div>');
+  const s=totals(rows),cards=[],card=(label,value)=>{
+    const icon=label.includes("Achievement")?"↗":label.includes("Highest")?"★":label.includes("Average")?"◷":label.includes("Target")?"◎":label.includes("SO")?"▤":"▣";
+    cards.push('<div class="kpi-card"><span><span class="heading-icon" aria-hidden="true">'+icon+'</span>'+label+'</span><b>'+value+'</b></div>');
+  };
   card("Target · CTN",fmt(s.targetctn));
   card("DP Target · Value",money(s.dptargetvalue));
   card("TP Target · Value",money(s.tptargetvalue));
@@ -506,21 +521,6 @@ function drawTrendChart(D,rows,months){
     backgroundColor:chartColors[index%chartColors.length],borderColor:"#fff",borderWidth:1,borderRadius:5,borderSkipped:false,maxBarThickness:46,categoryPercentage:.88,barPercentage:.9
   }));
   document.getElementById("trendTitle").textContent="Month-wise trend by category - "+metric.channel+" "+metric.actual+" "+metric.unit;
-  const missing=[];
-  if(categories.length&&months.length){
-    const canvas=document.getElementById("trendChart"),ctx=canvas.getContext("2d"),w=canvas.getBoundingClientRect().width,h=canvas.getBoundingClientRect().height;
-    const plotH=Math.max(1,h-86),groupWidth=w/Math.max(1,months.length),barWidth=Math.min(96,groupWidth*.62),maxTotal=Math.max(1,...months.map(month=>categories.reduce((sum,category)=>sum+rows.filter(r=>r.month===month&&r.category===category).reduce((a,r)=>a+r[metric.field],0),0)));
-    ctx.save();ctx.font="600 10px Segoe UI,Arial";
-    months.forEach(month=>categories.forEach(category=>{
-      const value=rows.filter(r=>r.month===month&&r.category===category).reduce((sum,r)=>sum+r[metric.field],0);if(!(value>0))return;
-      const text=D.dims.category[category]+" · "+metric.formatter(value),segmentHeight=plotH*value/maxTotal;
-      if(barWidth-2<11||segmentHeight<=ctx.measureText(text).width+8)missing.push({month:D.dims.month[month],text:text});
-    }));
-    ctx.restore();
-  }
-  document.getElementById("trendText").innerHTML=missing.length
-    ?"<div><b>Labels that do not fit inside the bars:</b></div>"+missing.map(x=>"<div><b>"+escapeHtml(x.month)+"</b> — "+escapeHtml(x.text)+"</div>").join("")
-    :"";
   replaceChart("trendChart",{type:"bar",data:{labels:months.map(i=>D.dims.month[i]),datasets},
     options:{responsive:true,maintainAspectRatio:false,scales:{x:{stacked:true,grid:{display:false}},y:{beginAtZero:true,ticks:{callback:v=>metric.formatter(v)}}},
       plugins:{insideLabels:{mode:"column",unit:state.unit},legend:{position:"bottom"},tooltip:{callbacks:{label:c=>c.dataset.label+": "+metric.formatter(c.parsed.y)}}}},plugins:[insideLabels]});
@@ -575,7 +575,7 @@ function drawBreakdown(D,rows){
   const items=[...groups.values()].sort((a,b)=>b.secondvalue-a.secondvalue);
   const heads=["Target CTN","SO CTN","SO CTN Ach.","Second. CTN","Second. CTN Ach.","DP Target Value","SO Value","SO Value Ach.","TP Target Value","Second. Value","Second. Value Ach."];
   const pct=(n,d)=>d?(n/d*100).toFixed(1)+"%":"0.0%";
-  document.getElementById("breakdown").innerHTML='<table><thead><tr><th>Wing</th>'+heads.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+items.map(x=>'<tr><td>'+escapeHtml(clean(x.name))+'</td><td>'+fmt(x.targetctn)+'</td><td>'+fmt(x.soctn)+'</td><td>'+pct(x.soctn,x.targetctn)+'</td><td>'+fmt(x.secondctn)+'</td><td>'+pct(x.secondctn,x.targetctn)+'</td><td>'+money(x.dptargetvalue)+'</td><td>'+money(x.sovalue)+'</td><td>'+pct(x.sovalue,x.dptargetvalue)+'</td><td>'+money(x.tptargetvalue)+'</td><td>'+money(x.secondvalue)+'</td><td>'+pct(x.secondvalue,x.tptargetvalue)+'</td></tr>').join("")+'</tbody></table>';
+  document.getElementById("breakdown").innerHTML='<table class="breakdown-table"><thead><tr><th>Wing</th>'+heads.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+items.map(x=>'<tr><td>'+escapeHtml(clean(x.name))+'</td><td>'+fmt(x.targetctn)+'</td><td>'+fmt(x.soctn)+'</td><td>'+pct(x.soctn,x.targetctn)+'</td><td>'+fmt(x.secondctn)+'</td><td>'+pct(x.secondctn,x.targetctn)+'</td><td>'+money(x.dptargetvalue)+'</td><td>'+money(x.sovalue)+'</td><td>'+pct(x.sovalue,x.dptargetvalue)+'</td><td>'+money(x.tptargetvalue)+'</td><td>'+money(x.secondvalue)+'</td><td>'+pct(x.secondvalue,x.tptargetvalue)+'</td></tr>').join("")+'</tbody></table>';
 }
 document.getElementById("uploadBtn").onclick=()=>fileInput.click();
 fileInput.onchange=upload;showUpload();
