@@ -29,10 +29,17 @@ select{min-width:130px;padding:7px 8px;border:1px solid #cfd8e6;border-radius:8p
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.panel{padding:13px;min-width:0;margin-bottom:12px}
 .panel h2{font-size:14px;color:var(--blue);margin:0 0 10px}.chartbox{height:310px;position:relative}.chartbox canvas{display:block;width:100%;height:100%}
 .trend-chartbox{height:500px}
-#app[data-chart-size="small"] .chartbox{height:240px}
-#app[data-chart-size="small"] .trend-chartbox{height:360px}
-#app[data-chart-size="large"] .chartbox{height:440px}
-#app[data-chart-size="large"] .trend-chartbox{height:620px}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.panel-title{display:flex;align-items:center;min-width:0}
+.panel-title>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.panel-actions{display:flex;gap:5px;flex:none}
+.panel-action{width:28px;height:28px;border:1px solid #d6deea;border-radius:7px;background:#fff;color:var(--blue);display:grid;place-items:center;padding:0;font-size:14px;font-weight:800}
+.panel-action:hover{background:#e8eef8}
+.panel.minimized .chartbox{display:none}
+.panel.minimized{min-height:auto}
+.panel.maximized{position:fixed;z-index:1000;inset:18px;width:auto;height:auto;margin:0;box-shadow:0 16px 50px #0b3c7d55;overflow:auto}
+.panel.maximized .chartbox{height:calc(100vh - 86px)!important}
+.panel-backdrop{position:fixed;z-index:999;inset:0;background:#0b1f3b66;backdrop-filter:blur(2px)}
 .breakdown-table{width:max-content;min-width:100%;white-space:nowrap}
 .panel,.kpi-card{animation:rise-in .38s ease both}.panel:nth-of-type(2n){animation-delay:.035s}
 .chartbox canvas{animation:chart-in .42s ease both}
@@ -61,7 +68,7 @@ td{padding:7px 8px;text-align:right;border-bottom:1px solid #eef1f6}th:first-chi
 "use strict";
 const app=document.getElementById("app"), fileInput=document.getElementById("file");
 const sheetAliases={primary:["primary","raw_ims"],secondary:["secondary","raw_so"]};
-const state={data:{},sheet:"primary",filters:{},charts:[],channel:"primary",unit:"ctn",chartSize:"normal"};
+const state={data:{},sheet:"primary",filters:{},charts:[],channel:"primary",unit:"ctn",panelModes:{}};
 const fmt=n=>Math.round(Number(n)||0).toLocaleString("en-US");
 const money=n=>{n=Number(n)||0;const a=Math.abs(n);return a>=1e7?(n/1e7).toFixed(2)+" Cr":a>=1e5?(n/1e5).toFixed(2)+" Lac":fmt(n)};
 const clean=s=>String(s??"").trim().replace(/_[WRT](\(G\))?$/,"").replace(/_/g," ");
@@ -278,6 +285,36 @@ function getFiltered(){
 function selectHtml(id,label,items,current,allLabel){
   return '<label>'+label+'<select id="'+id+'">'+(allLabel?'<option value="">'+allLabel+'</option>':'')+items.map(x=>'<option value="'+x.id+'" '+(x.id===current?"selected":"")+'>'+escapeHtml(x.name)+'</option>').join("")+'</select></label>';
 }
+function chartPanel(mode,icon,titleId,title,canvasId,chartClass){
+  const panelClass=state.panelModes[mode]==="minimized"?" minimized":state.panelModes[mode]==="maximized"?" maximized":"";
+  return '<section class="panel chart-panel'+panelClass+'" data-panel="'+mode+'"><h2 class="panel-head"><span class="panel-title"><span class="heading-icon" aria-hidden="true">'+icon+'</span><span id="'+titleId+'">'+title+'</span></span><span class="panel-actions"><button class="panel-action minimize" type="button" title="Minimize" aria-label="Minimize">−</button><button class="panel-action maximize" type="button" title="Maximize" aria-label="Maximize">'+(state.panelModes[mode]==="maximized"?"↙":"⛶")+'</button></span></h2><div class="chartbox '+chartClass+'"><canvas id="'+canvasId+'"></canvas></div></section>';
+}
+function setupPanelControls(){
+  let backdrop=document.querySelector(".panel-backdrop");
+  document.querySelectorAll(".chart-panel").forEach(panel=>{
+    const mode=panel.dataset.panel;
+    const min=panel.querySelector(".minimize"),max=panel.querySelector(".maximize");
+    min.onclick=()=>{
+      if(panel.classList.contains("maximized")){panel.classList.remove("maximized");state.panelModes[mode]="normal"}
+      state.panelModes[mode]=panel.classList.contains("minimized")?"normal":"minimized";
+      panel.classList.toggle("minimized",state.panelModes[mode]==="minimized");min.textContent=state.panelModes[mode]==="minimized"?"+":"−";removeBackdrop();
+      requestAnimationFrame(()=>resizeCharts());
+    };
+    max.onclick=()=>{
+      const next=panel.classList.contains("maximized")?"normal":"maximized";
+      if(next==="maximized"){
+        document.querySelectorAll(".panel.maximized").forEach(p=>p.classList.remove("maximized"));
+        document.querySelectorAll("[data-panel]").forEach(p=>{if(p.dataset.panel!==mode)delete state.panelModes[p.dataset.panel]});
+        panel.classList.remove("minimized");backdrop=document.querySelector(".panel-backdrop");if(!backdrop){backdrop=document.createElement("div");backdrop.className="panel-backdrop";document.body.appendChild(backdrop)}
+        backdrop.onclick=()=>{panel.classList.remove("maximized");state.panelModes[mode]="normal";backdrop.remove();resizeCharts()}
+      }else{panel.classList.remove("maximized");if(backdrop)backdrop.remove()}
+      state.panelModes[mode]=next;panel.classList.toggle("maximized",next==="maximized");max.textContent=next==="maximized"?"↙":"⛶";
+      requestAnimationFrame(()=>resizeCharts());
+    };
+  });
+}
+function removeBackdrop(){const backdrop=document.querySelector(".panel-backdrop");if(backdrop)backdrop.remove()}
+function resizeCharts(){state.charts.forEach(ch=>{if(ch&&typeof ch.draw==="function")ch.draw()})}
 function render(){
   const D=state.data[state.sheet],d=D.dims;
   if(!D){showUpload("That sheet is unavailable.");return}
@@ -296,16 +333,15 @@ function render(){
   const months=d.month.map((name,id)=>({id,name})).filter(x=>validMonthIds.includes(x.id));
   const sheets=["primary","secondary"].filter(k=>state.data[k]);
   app.innerHTML=
-    '<div class="filters"><div class="seg">Measure<div class="seg-buttons"><button id="unitCtn" class="'+(state.unit==="ctn"?"on":"")+'">CTN</button><button id="unitValue" class="'+(state.unit==="value"?"on":"")+'">Value</button></div></div><label>Chart Size<select id="chartSize"><option value="small" '+(state.chartSize==="small"?"selected":"")+'>Small</option><option value="normal" '+(state.chartSize==="normal"?"selected":"")+'>Normal</option><option value="large" '+(state.chartSize==="large"?"selected":"")+'>Large</option></select></label>'+selectHtml("year","Year",years,f.y,"All Years")+selectHtml("wing","Wing",wings,f.w,"All Wings")+selectHtml("region","Region",regions,f.r,"All Regions")+selectHtml("territory","Territory",territories,f.t,"All Territories")+selectHtml("category","Category",cats,f.c,"All Categories")+selectHtml("from","From month",months,f.a,null)+selectHtml("to","To month",months,f.b,null)+'<button class="btn" id="reset">Reset</button></div>'+
+    '<div class="filters"><div class="seg">Measure<div class="seg-buttons"><button id="unitCtn" class="'+(state.unit==="ctn"?"on":"")+'">CTN</button><button id="unitValue" class="'+(state.unit==="value"?"on":"")+'">Value</button></div></div>'+selectHtml("year","Year",years,f.y,"All Years")+selectHtml("wing","Wing",wings,f.w,"All Wings")+selectHtml("region","Region",regions,f.r,"All Regions")+selectHtml("territory","Territory",territories,f.t,"All Territories")+selectHtml("category","Category",cats,f.c,"All Categories")+selectHtml("from","From month",months,f.a,null)+selectHtml("to","To month",months,f.b,null)+'<button class="btn" id="reset">Reset</button></div>'+
     '<div class="note" id="note"></div><section class="kpis" id="kpis"></section>'+
-    '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">▥</span><span id="trendTitle">Month-wise trend by category</span></h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div></section>'+
-    '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">↗</span><span id="targetTrendTitle">Target, Primary and Secondary trend</span></h2><div class="chartbox"><canvas id="targetTrendChart"></canvas></div></section>'+
-    '<div class="grid"><section class="panel"><h2><span class="heading-icon" aria-hidden="true">◉</span><span id="shareTitle">Category share</span></h2><div class="chartbox"><canvas id="shareChart"></canvas></div></section>'+
-    '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">▤</span><span id="drillTitle">Top 6 wings (click a bar to drill down)</span></h2><div class="chartbox"><canvas id="wingsChart"></canvas></div></section></div>'+
+    chartPanel("trend","▥","trendTitle","Month-wise trend by category","trendChart","trend-chartbox")+
+    chartPanel("target","↗","targetTrendTitle","Target, Primary and Secondary trend","targetTrendChart","")+
+    '<div class="grid">'+chartPanel("share","◉","shareTitle","Category share","shareChart","")+
+    chartPanel("drill","▤","drillTitle","Top 6 wings (click a bar to drill down)","wingsChart","")+'</div>'+
     '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">▦</span>Breakdown by wing</h2><div class="scroll" id="breakdown"></div></section>';
   document.querySelectorAll(".tab[data-channel]").forEach(b=>{b.classList.toggle("on",b.dataset.channel===state.channel);b.onclick=()=>{state.channel=b.dataset.channel;if(state.data[b.dataset.channel])state.sheet=b.dataset.channel;render()}});
-  app.dataset.chartSize=state.chartSize;
-  document.getElementById("chartSize").onchange=e=>{state.chartSize=e.target.value;render()};
+  setupPanelControls();
   document.getElementById("unitCtn").onclick=()=>{state.unit="ctn";render()};
   document.getElementById("unitValue").onclick=()=>{state.unit="value";render()};
   const change=(id,fn)=>document.getElementById(id).onchange=e=>{fn(e.target.value===""?null:Number(e.target.value));if(f.a>f.b)[f.a,f.b]=[f.b,f.a];render()};
