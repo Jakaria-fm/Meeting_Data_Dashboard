@@ -26,9 +26,9 @@ select{min-width:130px;padding:7px 8px;border:1px solid #cfd8e6;border-radius:8p
 .kpi-card{padding:12px 14px;border-left:4px solid var(--blue)}.kpi-card:nth-child(even){border-left-color:var(--red)}
 .kpi-card span{font-size:10px;color:var(--muted);text-transform:uppercase;font-weight:700;letter-spacing:.3px}
 .kpi-card b{display:block;font-size:20px;margin-top:5px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.trend-share-grid{grid-template-columns:minmax(0,2fr) minmax(320px,1fr);align-items:stretch}.trend-share-grid .panel{height:100%}.panel{padding:13px;min-width:0;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.panel{padding:13px;min-width:0;margin-bottom:12px}
 .panel h2{font-size:14px;color:var(--blue);margin:0 0 10px}.chartbox{height:310px;position:relative}.chartbox canvas{display:block;width:100%;height:100%}
-.trend-chartbox{height:500px}.trend-share-grid .chartbox{height:500px}
+.trend-chartbox{height:500px}
 .breakdown-table{width:max-content;min-width:100%;white-space:nowrap}
 .panel,.kpi-card{animation:rise-in .38s ease both}.panel:nth-of-type(2n){animation-delay:.035s}
 .chartbox canvas{animation:chart-in .42s ease both}
@@ -294,10 +294,11 @@ function render(){
   app.innerHTML=
     '<div class="filters"><div class="seg">Measure<div class="seg-buttons"><button id="unitCtn" class="'+(state.unit==="ctn"?"on":"")+'">CTN</button><button id="unitValue" class="'+(state.unit==="value"?"on":"")+'">Value</button></div></div>'+selectHtml("year","Year",years,f.y,"All Years")+selectHtml("wing","Wing",wings,f.w,"All Wings")+selectHtml("region","Region",regions,f.r,"All Regions")+selectHtml("territory","Territory",territories,f.t,"All Territories")+selectHtml("category","Category",cats,f.c,"All Categories")+selectHtml("from","From month",months,f.a,null)+selectHtml("to","To month",months,f.b,null)+'<button class="btn" id="reset">Reset</button></div>'+
     '<div class="note" id="note"></div><section class="kpis" id="kpis"></section>'+
-    '<div class="grid trend-share-grid"><section class="panel"><h2><span class="heading-icon" aria-hidden="true">▥</span><span id="trendTitle">Month-wise trend by category</span></h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div></section>'+
-    '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">◉</span><span id="shareTitle">Category share</span></h2><div class="chartbox"><canvas id="shareChart"></canvas></div></section></div>'+
+    '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">▥</span><span id="trendTitle">Month-wise trend by category</span></h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div></section>'+
     '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">↗</span><span id="targetTrendTitle">Target, Primary and Secondary trend</span></h2><div class="chartbox"><canvas id="targetTrendChart"></canvas></div></section>'+
-    '<div class="grid"><section class="panel"><h2><span class="heading-icon" aria-hidden="true">▤</span><span id="drillTitle">Top 6 wings (click a bar to drill down)</span></h2><div class="chartbox"><canvas id="wingsChart"></canvas></div></section><section class="panel"><h2><span class="heading-icon" aria-hidden="true">▦</span>Breakdown by wing</h2><div class="scroll" id="breakdown"></div></section></div>';
+    '<div class="grid"><section class="panel"><h2><span class="heading-icon" aria-hidden="true">◉</span><span id="shareTitle">Category share</span></h2><div class="chartbox"><canvas id="shareChart"></canvas></div></section>'+
+    '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">▤</span><span id="drillTitle">Top 6 wings (click a bar to drill down)</span></h2><div class="chartbox"><canvas id="wingsChart"></canvas></div></section></div>'+
+    '<section class="panel"><h2><span class="heading-icon" aria-hidden="true">▦</span>Breakdown by wing</h2><div class="scroll" id="breakdown"></div></section>';
   document.querySelectorAll(".tab[data-channel]").forEach(b=>{b.classList.toggle("on",b.dataset.channel===state.channel);b.onclick=()=>{state.channel=b.dataset.channel;if(state.data[b.dataset.channel])state.sheet=b.dataset.channel;render()}});
   document.getElementById("unitCtn").onclick=()=>{state.unit="ctn";render()};
   document.getElementById("unitValue").onclick=()=>{state.unit="value";render()};
