@@ -29,6 +29,8 @@ select{min-width:130px;padding:7px 8px;border:1px solid #cfd8e6;border-radius:8p
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.panel{padding:13px;min-width:0;margin-bottom:12px}
 .panel h2{font-size:14px;color:var(--blue);margin:0 0 10px}.chartbox{height:310px;position:relative}.chartbox canvas{display:block;width:100%;height:100%}
 .trend-panel{grid-column:1/-1}.trend-chartbox{height:500px}
+.chart-text{border-top:1px solid #e8edf4;margin-top:12px;padding-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:7px 16px}
+.chart-text div{font-size:12px;line-height:1.55;color:#425166}.chart-text b{color:var(--blue)}
 .scroll{max-height:360px;overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}
 th{position:sticky;top:0;background:#e8eef8;color:var(--blue);text-align:right;padding:8px}
 td{padding:7px 8px;text-align:right;border-bottom:1px solid #eef1f6}th:first-child,td:first-child{text-align:left}
@@ -284,8 +286,8 @@ function render(){
   app.innerHTML=
     '<div class="filters"><div class="seg">Measure<div class="seg-buttons"><button id="unitCtn" class="'+(state.unit==="ctn"?"on":"")+'">CTN</button><button id="unitValue" class="'+(state.unit==="value"?"on":"")+'">Value</button></div></div>'+selectHtml("year","Year",years,f.y,"All Years")+selectHtml("wing","Wing",wings,f.w,"All Wings")+selectHtml("region","Region",regions,f.r,"All Regions")+selectHtml("territory","Territory",territories,f.t,"All Territories")+selectHtml("category","Category",cats,f.c,"All Categories")+selectHtml("from","From month",months,f.a,null)+selectHtml("to","To month",months,f.b,null)+'<button class="btn" id="reset">Reset</button></div>'+
     '<div class="note" id="note"></div><section class="kpis" id="kpis"></section>'+
-    '<section class="panel trend-panel"><h2 id="trendTitle">Month-wise trend by category</h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div></section>'+
-    '<section class="panel trend-panel"><h2 id="targetTrendTitle">Target vs SO trend</h2><div class="chartbox"><canvas id="targetTrendChart"></canvas></div></section>'+
+    '<section class="panel trend-panel"><h2 id="trendTitle">Month-wise trend by category</h2><div class="chartbox trend-chartbox"><canvas id="trendChart"></canvas></div><div class="chart-text" id="trendText"></div></section>'+
+    '<section class="panel trend-panel"><h2 id="targetTrendTitle">Target, Primary and Secondary trend</h2><div class="chartbox"><canvas id="targetTrendChart"></canvas></div></section>'+
     '<section class="panel"><h2 id="shareTitle">Category share</h2><div class="chartbox"><canvas id="shareChart"></canvas></div></section>'+
     '<div class="grid"><section class="panel"><h2 id="drillTitle">Top 6 wings (click a bar to drill down)</h2><div class="chartbox"><canvas id="wingsChart"></canvas></div></section><section class="panel"><h2>Breakdown by wing</h2><div class="scroll" id="breakdown"></div></section></div>';
   document.querySelectorAll(".tab[data-channel]").forEach(b=>{b.classList.toggle("on",b.dataset.channel===state.channel);b.onclick=()=>{state.channel=b.dataset.channel;if(state.data[b.dataset.channel])state.sheet=b.dataset.channel;render()}});
@@ -441,7 +443,7 @@ class CanvasChart{
         const y=top+plotH-plotH*(stacked?stackTotal+value:value)/max;
         ctx.fillStyle=ds.backgroundColor;ctx.beginPath();ctx.roundRect(x,y,Math.max(1,barW-2),Math.max(1,bh),4);ctx.fill();
         const text=String(ds.label)+" · "+fmt(value);
-        if(bh>Math.min(stacked?28:45,ctx.measureText(text).width+8)){
+        if(bh>ctx.measureText(text).width+8&&barW-2>=11){
           ctx.save();ctx.translate(x+(barW-2)/2,y+bh/2);ctx.rotate(-Math.PI/2);ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="#fff";ctx.font="600 10px Segoe UI,Arial";ctx.fillText(text,0,0);ctx.restore();
         }
         if(stacked)stackTotal+=value;
@@ -504,6 +506,21 @@ function drawTrendChart(D,rows,months){
     backgroundColor:chartColors[index%chartColors.length],borderColor:"#fff",borderWidth:1,borderRadius:5,borderSkipped:false,maxBarThickness:46,categoryPercentage:.88,barPercentage:.9
   }));
   document.getElementById("trendTitle").textContent="Month-wise trend by category - "+metric.channel+" "+metric.actual+" "+metric.unit;
+  const missing=[];
+  if(categories.length&&months.length){
+    const canvas=document.getElementById("trendChart"),ctx=canvas.getContext("2d"),w=canvas.getBoundingClientRect().width,h=canvas.getBoundingClientRect().height;
+    const plotH=Math.max(1,h-86),groupWidth=w/Math.max(1,months.length),barWidth=Math.min(96,groupWidth*.62),maxTotal=Math.max(1,...months.map(month=>categories.reduce((sum,category)=>sum+rows.filter(r=>r.month===month&&r.category===category).reduce((a,r)=>a+r[metric.field],0),0)));
+    ctx.save();ctx.font="600 10px Segoe UI,Arial";
+    months.forEach(month=>categories.forEach(category=>{
+      const value=rows.filter(r=>r.month===month&&r.category===category).reduce((sum,r)=>sum+r[metric.field],0);if(!(value>0))return;
+      const text=D.dims.category[category]+" · "+metric.formatter(value),segmentHeight=plotH*value/maxTotal;
+      if(barWidth-2<11||segmentHeight<=ctx.measureText(text).width+8)missing.push({month:D.dims.month[month],text:text});
+    }));
+    ctx.restore();
+  }
+  document.getElementById("trendText").innerHTML=missing.length
+    ?"<div><b>Labels that do not fit inside the bars:</b></div>"+missing.map(x=>"<div><b>"+escapeHtml(x.month)+"</b> — "+escapeHtml(x.text)+"</div>").join("")
+    :"";
   replaceChart("trendChart",{type:"bar",data:{labels:months.map(i=>D.dims.month[i]),datasets},
     options:{responsive:true,maintainAspectRatio:false,scales:{x:{stacked:true,grid:{display:false}},y:{beginAtZero:true,ticks:{callback:v=>metric.formatter(v)}}},
       plugins:{insideLabels:{mode:"column",unit:state.unit},legend:{position:"bottom"},tooltip:{callbacks:{label:c=>c.dataset.label+": "+metric.formatter(c.parsed.y)}}}},plugins:[insideLabels]});
@@ -511,14 +528,20 @@ function drawTrendChart(D,rows,months){
 function drawTargetTrendChart(D,rows,months){
   const metric=activeMetric();
   const totalByMonth=(field,month)=>rows.filter(r=>r.month===month).reduce((sum,r)=>sum+r[field],0);
-  const targetLabel=metric.targetLabel,actualLabel=metric.actual+" "+metric.unit;
-  document.getElementById("targetTrendTitle").textContent=targetLabel+" vs "+actualLabel+" trend";
-  const targets=months.map(m=>totalByMonth(metric.target,m)),actuals=months.map(m=>totalByMonth(metric.field,m));
+  const ctn=state.unit==="ctn",targetLabel=ctn?"Target CTN":"DP Target Value",secondTargetLabel=ctn?"Target CTN":"TP Target Value";
+  const primaryLabel=ctn?"Primary SO CTN":"Primary SO Value",secondaryLabel=ctn?"Secondary CTN":"Secondary Value";
+  const primaryTarget=ctn?"targetctn":"dptargetvalue",secondaryTarget=ctn?"targetctn":"tptargetvalue";
+  const primaryActual=ctn?"soctn":"sovalue",secondaryActual=ctn?"secondctn":"secondvalue";
+  const series=[
+    {label:targetLabel,field:primaryTarget,color:"#0b3c7d"},
+    ...(!ctn?[{label:secondTargetLabel,field:secondaryTarget,color:"#8e6bbf"}]:[]),
+    {label:primaryLabel,field:primaryActual,color:"#f4a261"},
+    {label:secondaryLabel,field:secondaryActual,color:"#d7263d"}
+  ];
+  document.getElementById("targetTrendTitle").textContent=(ctn?"Target, Primary SO and Secondary CTN":"DP/TP Target, Primary SO and Secondary Value")+" · "+metric.unit+" trend";
   replaceChart("targetTrendChart",{type:"combo",data:{labels:months.map(i=>D.dims.month[i]),datasets:[
-    {label:targetLabel,data:targets,backgroundColor:"#0b3c7d"},
-    {label:actualLabel,data:actuals,backgroundColor:"#d7263d"},
-    {label:targetLabel+" trend",data:targets,type:"line",borderColor:"#0b3c7d",legend:false},
-    {label:actualLabel+" trend",data:actuals,type:"line",borderColor:"#d7263d",legend:false}
+    ...series.map(s=>({label:s.label,data:months.map(m=>totalByMonth(s.field,m)),backgroundColor:s.color})),
+    ...series.map(s=>({label:s.label+" trend",data:months.map(m=>totalByMonth(s.field,m)),type:"line",borderColor:s.color,legend:false}))
   ]},options:{responsive:true,maintainAspectRatio:false,valueMode:state.unit==="value",plugins:{legend:{position:"bottom"}},scales:{y:{beginAtZero:true,ticks:{callback:v=>metric.formatter(v)}}}}});
 }
 function drawShareChart(D,rows){
