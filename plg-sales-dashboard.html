@@ -394,7 +394,7 @@ class CanvasChart{
           ctx.fillText(String(labels[i]).slice(0,18),x,y-6);ctx.fillText(fmt(v),x,y+7)}
         a=b;
       });
-      legend(values.map((v,i)=>({text:labels[i]+" · "+fmt(v),color:datasets[0].backgroundColor[i%datasets[0].backgroundColor.length]})),h-16);
+      legend(values.map((v,i)=>({text:labels[i],color:datasets[0].backgroundColor[i%datasets[0].backgroundColor.length]})),h-16);
       return;
     }
     if(cfg.type==="line"){
